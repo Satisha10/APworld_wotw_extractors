@@ -1,12 +1,12 @@
 """
-Converts an areas.wotw file into a set_rules function.
+Converts a paths.wotwl file into a set_rules function.
 
-Run `parse_rules()` to extract the rules from the `areas.wotw` file.
+Run `parse_rules()` to extract the rules from the `paths.wotwl` file.
 See https://github.com/ori-community/wotw-seedgen/tree/main/wotw_seedgen to get this file.
 """
 
 import re
-from typing import Pattern, Any
+from typing import Any
 
 # %% Data and global variables
 
@@ -39,21 +39,41 @@ name_convert: dict[str, str] = {  # Translation of the item names
 }
 
 
-# Regular expressions used for parsing
-r_comment = re.compile(" *#")  # Detects comments
-r_indent = re.compile("^ *")  # Used for indents
-r_colon = re.compile(" .*:")  # name between space and colon
-r_trailing = re.compile(" *$")  # Trailing space
-r_separate = re.compile(" at ")
-r_type = re.compile("^[a-z]+ ")  # Detects the type of the path
-r_name = re.compile(" [a-zA-Z.=0-9]+:")  # Name of the object
-r_difficulty = re.compile("^[a-z]+[,:]")  # extracts the difficulty of the path
-r_refill = re.compile(" [a-zA-Z=0-9]+$")  # Extracts the refill type if it has no colon
+## Regex patterns
+### Setting up the data
+r_comment = re.compile(r" *#")  # Detects comments
+r_indent = re.compile(r"^ *")  # Used for indents
+r_trailing = re.compile(r" *$")  # Trailing space
+
+### First step of parsing
+r_requirement = re.compile(r"requirement ([a-zA-Z.]*):")
+# Match anchor data only with the coordiantes part
+r_anchor_coord = re.compile(r"anchor ([a-zA-Z.]*) at ([-\d]*),([-\d]*):")  
+# Match anchor data with or without the coordiantes part
+r_anchor = re.compile(r"anchor ([a-zA-Z.]*).*?:") 
+r_region = re.compile(r"region ([a-zA-Z.]*):")
+
+### Second step of parsing
+r_entrance = re.compile(r"entrance:")
+r_path_type = re.compile(r"(state|refill|pickup|conn) ([a-zA-Z.0-9]*):")
+r_refill = re.compile(r"refill ([a-zA-Z.=]*)")
+
+### Parse entrance data
+r_id = re.compile(r"id:(\d*)")
+r_target = re.compile(r"target:([a-zA-Z.]*)")
+r_enter = re.compile(r"enter:")
+
+### Others
+r_difficulty = re.compile(r"(moki|gorlek|kii|unsafe),")
+
 
 en_skills = ["Bow", "Grenade", "Flash", "Sentry", "Shuriken", "Spear", "Blaze"]  # Skills that require energy
 
 # Things that require a specific treatment
 combat_name = ["BreakWall", "Combat", "Boss"]
+
+
+difficulty_map = {"moki": 0, "gorlek": 1, "kii": 3, "unsafe": 5}
 
 # Skills that can be used infinitely (note: Regenerate is here because of how the logic is written)
 # The energy skills are also there because they are sometimes without a number of uses specified
@@ -134,7 +154,7 @@ regions_free = {
     "HowlsDen",
     "GladesTown",
     "WindtornRuins",
-}  # Regions without requirements on Regenerate/max health
+}  # Regions without requirements on Regenerate/max life
 
 
 # %% Text initialisations
@@ -159,7 +179,7 @@ imports = (
 # %% Helpers
 
 
-def try_group(regex: Pattern[str], text: str, begin=0, end=0) -> str:
+def try_group(regex: re.Pattern[str], text: str, begin=0, end=0) -> str:
     """Return the result for search, sliced between begin and end. Raise an error if no match is found."""
     match = regex.search(text)
     if match is None:
@@ -171,7 +191,7 @@ def try_group(regex: Pattern[str], text: str, begin=0, end=0) -> str:
     return match.group()[begin:end]
 
 
-def try_end(regex: Pattern[str], text: str) -> int:
+def try_end(regex: re.Pattern[str], text: str) -> int:
     """Return the end position of the match. Raise an error if nomatch is found."""
     match = regex.search(text)
     if match is None:
@@ -250,24 +270,31 @@ class RuleExtractor:
             "    o = w.options\n"
         )
 
+        ### Storing the data to write to the files
         # Store the parsed text for each difficulty
         self.list_rules: list[str] = [moki, gorlek, gorlek_glitch, kii, kii_glitch, unsafe, unsafe_glitch]
-        # Store the entrance names
+        # Store the entrance names (for the AP Entrance classes, not the entrance randomization data)
         self.entrances: list[str] = []
-        # Contain the refill info per region in a tuple: (health, energy, type)
+        # Contain the refill info per region in a tuple: (life, energy, type)
         self.refills: dict[str, tuple[int, int, int]] = {}
         self.refill_events: list[str] = []  # Store all the names given to the refill events.
         self.doors_map: dict[str, int] = {}  # Mapping from door name to door ID
         self.doors_vanilla: list[tuple[str, str]] = []  # Vanilla connections between the doors
+        self.anchor_data: dict[str, tuple[bool, int, int]] = {}  # Anchor data. name: (can_spawn, X, Y).
+        self.events: list[str] = []  # Event/state list
+        self.locations_id: dict[str, int]  # Map from location name to ID
+        # TODO Get that from extract_items
 
         # Global variables
-        self.anchor = ""  # Name of the current anchor
+        self.base_anchor: str | None = None  # Name of the current anchor
+        self.target_name: str | None = None  # Name of the targeted anchor/pickup/state accessed by the path.
+        # True if the parsed path is a connection between two anchors (used for region requirements).
+        self.is_conn = False  
+        
         self.glitched = False  # Whether the current path involves glitches
         self.difficulty = 0  # Difficulty of the path
         self.req = ""  # Full requirement
-        self.refill_type = ""  # Refill type (energy, health, checkpoint or full)
-        self.path_type = ""  # Type of the path (connection, pickup, refill)
-        self.path_name = ""  # Name of the location/region/event accessed by the path
+        self.refill_type = ""  # Refill type (L., E., C. or F. for Life,  Energy, Checkpoint, Full)
 
         self.and_req: list[str] = []  # Stores the requirements form an and chain (i.e. coma separated requirements)
         self.and_skills: list[str] = []  # Store the skills, events from the `and` chain
@@ -282,36 +309,11 @@ class RuleExtractor:
         self.or_glitch: list[str] = []
 
         self.target_area = ""  # Area of the path_name anchor
+        
+        self.door_target: str | None = None  # Name of the target door region, used in the enter rules.
 
-    def conv_refill(self) -> None:
-        """Get the refill type (to add before the region name) and update the data tables."""
-        current = self.refills[self.anchor]
-        if "=" in self.path_name:
-            value = int(self.path_name[-1])
-            if self.path_name[:-2] == "Health":
-                if current[0] == 0:
-                    self.refills.update({self.anchor: (value, current[1], current[2])})
-                    self.refill_events.append(f"H.{self.anchor}")
-                self.refill_type = "H."
-            if self.path_name[:-2] == "Energy":
-                if current[1] == 0:
-                    self.refills.update({self.anchor: (current[0], value, current[2])})
-                    self.refill_events.append(f"E.{self.anchor}")
-                self.refill_type = "E."
-        elif self.path_name == "Checkpoint":
-            self.refills.update({self.anchor: (current[0], current[1], 1)})
-            self.refill_events.append(f"C.{self.anchor}")
-            self.refill_type = "C."
-        elif self.path_name == "Full":
-            self.refills.update({self.anchor: (current[0], current[1], 2)})
-            self.refill_events.append(f"F.{self.anchor}")
-            self.refill_type = "F."
-        else:
-            raise ValueError(f"{self.path_name} is not a valid refill type (at anchor {self.anchor}).")
-
-    def convert(self) -> None:
+    def convert(self, req_text: str) -> None:
         """Convert the data from req into lists, and make the calls to append_rules according to the lists' content."""
-
         # Reset the global values
         self.and_req = []
         self.or_req = []
@@ -323,13 +325,24 @@ class RuleExtractor:
         self.and_other = []
         self.target_area = ""
 
+        # Get the difficulty
+        req_text = req_text.replace(":", ",")
+        match_diff = r_difficulty.search(req_text)
+        if match_diff:
+            self.difficulty = difficulty_map[match_diff.group(1)]
+            self.req = req_text.replace(match_diff.group(1) + ",", "")
+        else:
+            # print(f"{self.base_anchor} to {self.target_name}: missing difficulty.\nParsed text: {req_text}")
+            self.difficulty = 0
+            self.req = req_text
+
         # Get the requirements when entering a new area.
-        if self.path_type == "conn" and "." in self.path_name:
-            dot_position = self.path_name.find(".")
-            f_area = self.path_name[:dot_position]  # Extract the name of the target area
-            if "." in self.anchor:
-                dot_position = self.anchor.find(".")
-                i_area = self.anchor[:dot_position]  # Extract the name of the starting area
+        if self.is_conn and "." in self.target_name:
+            dot_position = self.target_name.find(".")
+            f_area = self.target_name[:dot_position]  # Extract the name of the target area
+            if "." in self.base_anchor:
+                dot_position = self.base_anchor.find(".")
+                i_area = self.base_anchor[:dot_position]  # Extract the name of the starting area
             else:
                 i_area = ""
 
@@ -338,14 +351,11 @@ class RuleExtractor:
             if i_area != f_area and f_area not in regions_free:
                 self.target_area = f_area
 
-        if self.path_type == "refill":
-            self.path_name = self.refill_type + self.anchor
-
-        conn_name = f"{self.anchor} -> {self.path_name}"
+        conn_name = f"{self.base_anchor} -> {self.target_name}"
         if conn_name not in self.entrances:
             self.entrances.append(conn_name)
 
-        s_req = self.req.split(", ")
+        s_req = self.req.split(",")
         for elem in s_req:
             if " OR " in elem:
                 self.or_req.append(elem.split(" OR "))
@@ -390,6 +400,7 @@ class RuleExtractor:
 
     def write_files(self) -> None:
         """Write the extracted data into output files."""
+        # TODO Regions files
         ent_txt = header + "entrance_table: list[str] = [\n"
         for entrance in self.entrances:
             ent_txt += f'    "{entrance}",\n'
@@ -398,7 +409,7 @@ class RuleExtractor:
 
         ref_txt = header + (
             "refills: dict[str, tuple[int, int, int]] = {  "
-            "# key: region name. Tuple: [health restored, energy restored, refill type]\n"
+            "# key: region name. Tuple: [amount of life bulbs, energy restored, refill type]\n"
         )
         ref_txt += "    # For refill type: 0 is no refill, 1 is Checkpoint, 2 is Full refill.\n"
         for region, info in self.refills.items():
@@ -434,13 +445,12 @@ class RuleExtractor:
         with open("Refills.py", "w") as w_file:
             w_file.write(ref_txt)
             print("The file `Refills.py` has been successfully created.")
-        with open("DoorData.py", "w") as w_file:
+        with open("ERData.py", "w") as w_file:
             w_file.write(door_txt)
-            print("The file `DoorData.py` has been successfully created.")
+            print("The file `ERData.py` has been successfully created.")
 
     def parse_and(self) -> None:
         """Parse the list of requirements in the `and` chain, and put the processed information in the `and` lists."""
-
         # Reset the global values
         self.glitched = False
         self.and_skills = []  # Stores inf_skills
@@ -451,24 +461,24 @@ class RuleExtractor:
             if "=" in requirement:
                 elem, value = requirement.split("=")  # elem: type of path ; value: value associated
             else:
-                if requirement in name_convert.keys():
+                if requirement in name_convert:
                     requirement = name_convert[requirement]
                 elem = requirement
                 value = "1"
 
             # Handle the glitches
-            if elem in other_glitches.keys():  # Glitches that use a function
+            if elem in other_glitches:  # Glitches that use a function
                 self.glitched = True
                 self.and_other.append(elem)
-            elif elem in inf_glitches.keys():  # Glitches that can be used infinitely and only use one skill
+            elif elem in inf_glitches:  # Glitches that can be used infinitely and only use one skill
                 self.glitched = True
                 current_req = inf_glitches[elem]
                 if current_req not in self.and_skills and current_req != "free":
                     self.and_skills.append(current_req)
-            elif elem in energy_glitches.keys():
+            elif elem in energy_glitches:
                 self.glitched = True
                 self.and_resource.append(("energy", (energy_glitches[elem], int(value))))
-            elif elem in wall_glitches.keys():
+            elif elem in wall_glitches:
                 self.glitched = True
                 self.and_resource.append(("wall", (wall_glitches[elem], int(value))))
 
@@ -496,7 +506,6 @@ class RuleExtractor:
 
     def order_or(self, or_chain: list[str]) -> None:
         """Parse the list of requirements in the `or` chain, and categorize them between skills and resources."""
-
         self.or_skills = []  # Store inf_skills (skills that don't require energy to use)
         self.or_glitch = []  # Store the glitches
         self.or_resource = []  # Store requirements that need resources
@@ -505,17 +514,17 @@ class RuleExtractor:
             if "=" in requirement:
                 elem, value = requirement.split("=")  # elem: type of path ; value: value associated
             else:
-                if requirement in name_convert.keys():
+                if requirement in name_convert:
                     requirement = name_convert[requirement]
                 elem = requirement
                 value = 0
 
             # Find the glitches (not parsed here)
             if (
-                elem in other_glitches.keys()
-                or elem in inf_glitches.keys()
-                or elem in energy_glitches.keys()
-                or elem in wall_glitches.keys()
+                elem in other_glitches
+                or elem in inf_glitches
+                or elem in energy_glitches
+                or elem in wall_glitches
             ):
                 self.or_glitch.append(requirement)
 
@@ -545,7 +554,7 @@ class RuleExtractor:
         or_glitch_loop indicates that it is looping through the glitches of the or chain. As such, it will exclude
         anything else from an or chain (i.e. or_resource and or_skills)
         """
-        start_txt = f'    ar(w.get_entrance("{self.anchor} -> {self.path_name}"), lambda s: '
+        start_txt = f'    ar(w.get_entrance("{self.base_anchor} -> {self.target_name}"), lambda s: '
         req_txt = ""
 
         if self.is_ut:
@@ -571,8 +580,8 @@ class RuleExtractor:
             for elem in self.and_other:
                 temp_txt = ""
                 if "Keystone=" in elem:
-                    if self.path_name != "MidnightBurrows.Teleporter":
-                        temp_txt = f'can_open_door("{self.path_name}", s, p, w)'
+                    if self.target_name != "MidnightBurrows.Teleporter":
+                        temp_txt = f'can_open_door("{self.target_name}", s, p, w)'
                 elif "=" in elem:
                     req_name, amount = elem.split("=")
                     amount = int(amount)
@@ -584,10 +593,10 @@ class RuleExtractor:
                     elif req_name == "Ore":
                         temp_txt = f's.count("Gorlek Ore", p) >= {amount}'
                     elif req_name == "Danger":
-                        temp_txt = f"has_enough_max_health(s, p, o, {amount})"
+                        temp_txt = f"has_enough_max_life(s, p, o, {amount})"
                     else:
                         raise ValueError(f"Invalid input: {elem}")
-                elif elem in other_glitches.keys():
+                elif elem in other_glitches:
                     temp_txt = other_glitches[elem]
                 else:
                     raise ValueError(f"Invalid input: {elem}")
@@ -624,7 +633,7 @@ class RuleExtractor:
             used_or_res = []
         if self.and_resource or used_or_res:
             temp_txt = (
-                f'has_enough_resources({self.and_resource}, {used_or_res}, "{self.anchor}", s, w, '
+                f'has_enough_resources({self.and_resource}, {used_or_res}, "{self.base_anchor}", s, w, '
                 f"{bool(self.difficulty == 0)})"
             )
             if req_txt:
@@ -644,237 +653,206 @@ class RuleExtractor:
 
         self.list_rules[difficulty_index] += tot_txt
 
-    def create_door_rules(self) -> None:
+    def create_entrance_rules(self) -> None:
         """Add to list_rules and the entrances some connection rules for the doors."""
-        dot_position = self.anchor.find(".")
-        area = self.anchor[:dot_position]  # Extract the name of the area
+        dot_position = self.base_anchor.find(".")
+        area = self.base_anchor[:dot_position]  # Extract the name of the area
         # Link the door to the anchor (the connection from anchor to door can have a rule and is done in append_rule)
         # Also check for the region requirements when exiting a door
         if area in regions_free:
             self.list_rules[0] += (
-                f'    ar(w.get_entrance("{self.anchor} (Door) -> {self.anchor}"), lambda s: True, "or")\n'
+                f'    ar(w.get_entrance("{self.base_anchor} (Door) -> {self.base_anchor}"), lambda s: True, "or")\n'
             )
         else:
             self.list_rules[0] += (
-                f'    ar(w.get_entrance("{self.anchor} (Door) -> {self.anchor}"), '
+                f'    ar(w.get_entrance("{self.base_anchor} (Door) -> {self.base_anchor}"), '
                 f'lambda s: s.has("danger_{area}", p), "or")\n'
             )
-        self.entrances.append(f"{self.anchor} (Door) -> {self.anchor}")
+        self.entrances.append(f"{self.base_anchor} (Door) -> {self.base_anchor}")
 
     def run(self) -> None:
         """Execute the main loop for the extractor, which will create the files at the end."""
-        with open("./areas.wotw", "r") as file:
+        with open("./paths.wotwl", "r") as file:
             source_text = file.readlines()
 
-        req1 = ""  # Requirements from first indent
-        req2 = ""  # Requirements from second indent
-        req3 = ""  # Requirements from third indent
-        req4 = ""  # Requirements from fourth indent
-        req5 = ""  # Requirements from fifth indent
-
-        should_convert = False  # If True, convert is called to create a rule
-        is_door = False  # True while parsing a door
-        is_enter = False  # True when in an enter clause (when parsing the door rules)
-        door_id = 0
-
-        is_region = False  # True when parsing a region requirement
-
-        convert_diff = {"moki": 0, "gorlek": 1, "kii": 3, "unsafe": 5}
-
+        stack: list[str] = []
+    
+        self.base_anchor = None
+        self.target_name = None
+    
         for i, line in enumerate(source_text):  # Line number is only used for debug
-            should_convert = False  # Reset the flag to false
-
+            # TODO reset important variables (anchor...)
+            self.base_anchor = None
+            self.target_name = None
+            self.refill_type = None
             # Parse the line text
-            m = r_comment.search(line)  # Remove the comments
-            if m:
-                line = line[: m.start()]
-            m = r_trailing.search(line)  # Remove the trailing spaces
-            if m:
-                line = line[: m.start()]
+            comment_match = r_comment.search(line)  # Remove the comments
+            if comment_match:
+                line = line[: comment_match.start()]
+            trailing_match = r_trailing.search(line)  # Remove the trailing spaces
+            if trailing_match:
+                line = line[: trailing_match.start()]
             if line == "":
                 continue
 
-            m = r_indent.match(line)  # Count the indents
-            if m is None:
+            match_indent = r_indent.match(line)  # Count the indents
+            if match_indent is None:
                 indent = 0
             else:
-                indent = (m.end() + 1) // 2
-                line = line[m.end() :]  # Remove the indents from the text
-                # When in parsing a door connection, there is one extra indent, it is easier to remove it there
-                if is_enter:
-                    if indent < 3:  # Exited from enter clause, so set it to false
-                        is_enter = False
-                    else:  # Remove the extra indent to avoid adding new cases
-                        indent -= 1
+                if match_indent.end() % 2 != 0:
+                    print(f"Line {i}: odd number of spaces for indentation.")
+                indent = (match_indent.end() + 1) // 2
+                line = line[match_indent.end() :]  # Remove the indents from the text
 
-            if indent == 0:  # Always anchor, except for requirement or region (which are ignored)
-                req1, req2, req3, req4, req5 = "", "", "", "", ""
-                is_region = False
-                if "anchor" in line:
-                    # The space and colon are captured, so remove them with 1, -1
-                    name = try_group(r_colon, line, 1, -1)
-                    s = r_separate.search(name)  # Detect and remove the ` at <coord>` part if it exists.
-                    if s:
-                        self.anchor = name[: s.start()]
+            if line[-1] == ":":  # Indentation on next step, don't parse the data
+                if len(stack) < indent:
+                    print(
+                        f"Line {i}: multiple indentations at once. "
+                        f"Expected at most {len(stack)}, found {indent} indentations."
+                    )
+                for _ in range(indent - len(stack)):  # Fill with empty strings
+                    stack.append("")
+                
+                stack = stack[:indent]  # Remove data after the current indent level
+                stack.append(line)
+
+            else:  # Parse data
+                full_text = "".join(stack) + line
+                # Remove spaces next to colons and commas
+                full_text = re.sub(" *: *", ":", full_text)
+                full_text = re.sub(" *, *", ",", full_text)
+                
+                # First step: look for requirement, anchor or region and remove it for the next step
+                match_req = r_requirement.search(full_text)
+                match_region = r_region.search(full_text)
+                match_anchor_coord = r_anchor_coord.search(full_text)
+                match_anchor = r_anchor.search(full_text)
+                
+                if match_req:
+                    self.base_anchor = "Menu"
+                    self.target_name = match_req.group(1)
+                    self.is_conn = True
+                    sec_text = full_text[match_req.end():]
+                elif match_region:
+                    self.base_anchor = "Menu"
+                    self.target_name = f"danger_{match_region.group(1)}"
+                    self.is_conn = True
+                    sec_text = full_text[match_region.end():]
+                elif match_anchor:
+                    self.base_anchor = match_anchor.group(1)
+                    if match_anchor_coord:
+                        anchor_data = (True, match_anchor_coord.group(2), match_anchor_coord.group(3))
                     else:
-                        self.anchor = name
-                    self.refills.setdefault(self.anchor, (0, 0, 0))
-                elif "region" in line:
-                    self.anchor = "Menu"
-                    region_name = try_group(r_colon, line, 1, -1)
-                    self.path_name = f"danger_{region_name}"
-                    self.path_type = "conn"
-                    is_region = True
-
+                        anchor_data = (False, 0, 0)
+                    if self.base_anchor not in self.anchor_data:
+                        self.anchor_data.setdefault(self.base_anchor, anchor_data)
+                    if self.base_anchor not in self.refills:
+                        self.refills.setdefault(self.base_anchor, (0, 0, 0))
+                    sec_text = full_text[match_anchor.end():]
                 else:
-                    self.anchor = ""
+                    raise ValueError(
+                        f"Failed to parse line {i}: could not detect a 'requirement', 'region' or 'anchor' keyword.\n"
+                        f"Parsed text:\n{full_text}"
+                    )
+                
+                # Second step: 
+                match_path_type = r_path_type.search(sec_text)
+                match_entrance = r_entrance.search(sec_text)
+                match_refill = r_refill.search(sec_text)
+                
+                if not match_entrance:
+                    self.door_target = None  # Reset the door target data only when the 'entrance' clause is over.
 
-            elif indent == 1:
-                req1, req2, req3, req4, req5 = "", "", "", "", ""
-                self.difficulty = 0  # Reset the difficulty to moki
-                if not self.anchor:  # Only happens with `requirement:` or `region`, ignore it
+                if sec_text == "nospawn" or "tprestriction" in sec_text:
+                    self.anchor_data[self.base_anchor] = (False, 0, 0)
                     continue
-                if "nospawn" in line or "tprestriction" in line:
-                    continue
-                if line == "door:":
-                    self.path_type = "conn"
-                    is_door = True
-                    continue
-                is_door = False
-
-                if is_region:
-                    try:  # Copied from indent 2, by applying it to req1 instead
-                        path_diff = try_group(r_difficulty, line, end=-1)  # moki, gorlek, kii, unsafe
-                        self.difficulty = convert_diff[path_diff]
-                        req1 = line[try_end(r_difficulty, line) + 1 :]  # Can be empty
-                    except RuntimeError as e:
-                        print(f"Failed to find the difficulty in line {i}.\nReason: {e}")
-                        self.difficulty = convert_diff["moki"]
-                        req1 = line  # Can be empty
-                    if req1:
-                        if req1[-1] == ":":
-                            req1 = req1[:-1]
-                        else:
-                            should_convert = True
-                else:
-                    self.path_type = try_group(r_type, line, end=-1)  # Connection type
-                    if self.path_type not in ("conn", "state", "pickup", "refill", "quest"):
-                        raise ValueError(f'{self.path_type} (line {i}) is not an appropriate path type.\n"{line}"')
-                    if self.path_type == "refill":
-                        if ":" in line:
-                            self.path_name = try_group(r_name, line, 1, -1)  # Checkpoint, Full, Energy=x...
-                            self.conv_refill()
-                        else:
-                            self.path_name = try_group(r_refill, line, 1)  # Checkpoint, Full, Energy=x...
-                            self.conv_refill()
-                            should_convert = True
-                            req1 = "free"
+                elif match_entrance:
+                    entrance_text = sec_text[match_entrance.end():]
+                    match_id = r_id.search(entrance_text)
+                    match_target = r_target.search(entrance_text)
+                    match_enter = r_enter.search(entrance_text)
+                    if match_enter:
+                        if self.door_target is None:
+                            raise ValueError(
+                                f"Line {i} (while parsing the entrance): the 'enter' clause was added before "
+                                f"'target' was defined.\n"
+                                f"Parsed text:\n{full_text}\n"
+                                f"Entrance text:\n{entrance_text}"
+                            )
+                        self.target_name = self.door_target
+                        self.convert(entrance_text[match_enter.end():])
+                        continue
+                    if match_id:
+                        self.doors_map.setdefault(self.base_anchor + " (Door)", match_id.group(1))
+                        continue
+                    if match_target:
+                        self.doors_vanilla.append((self.base_anchor + " (Door)", match_target.group(1) + " (Door)"))
+                        self.door_target = match_target.group(1) + " (Door)"  # TODO Check right name
+                        continue
+                    raise ValueError(
+                        f"Line {i}: could not find 'id', 'target' or 'enter' keyword while parsing the entrance.\n"
+                        f"Parsed text:\n{full_text}\n"
+                        f"Entrance text:\n{entrance_text}"
+                    )
+                elif match_refill:  # TODO Prefix not applied
+                    refill_data = match_refill.group(1).split("=")
+                    if len(refill_data) == 1:
+                        refill_type, refill_value = refill_data[0], 0
                     else:
-                        self.path_name = try_group(r_name, line, 1, -1)  # Name
-
-                    if "free" in line:
-                        should_convert = True
-                        req1 = "free"
-
-            elif indent == 2:  # When not a door, this contains the path difficulty
-                req2, req3, req4, req5 = "", "", "", ""
-                if not self.anchor:  # Only happens with `requirement:` or `region`, ignore it
-                    continue
-                if is_door:
-                    if "id:" in line:
-                        door_id = int(line[4:])
-                    elif "target:" in line:
-                        self.path_name = line[8:]
-                        self.path_type = "conn"
-                        self.doors_vanilla.append((self.anchor + " (Door)", self.path_name + " (Door)"))
-                        self.doors_map.setdefault(self.anchor + " (Door)", door_id)
-                        self.create_door_rules()
-                        # To connect the anchor to the door, the rest is done in create_door_rules
-                        self.path_name = self.anchor + " (Door)"
-                    elif "free" in line:  # Case of a free door connection
-                        should_convert = True
-                        req1 = "free"
-                        req2 = ""
-                    else:  # Case of line == "enter:", the rules are in the next lines
-                        is_enter = True
-                        is_door = False
-
-                elif is_region:  # Copied from indent 3, by applying it to req2 instead
-                    if line[-1] == ":":
-                        req2 = line[:-1]
+                        refill_type, refill_value = refill_data
+                    
+                    current = self.refills[self.base_anchor]
+                    if refill_type == "Life":
+                        if current[0] == 0:
+                            self.refills.update({self.base_anchor: (refill_value, current[1], current[2])})
+                            self.refill_events.append(f"L.{self.base_anchor}")
+                        self.refill_type = "L."  # TODO Rename (refill_prefix ?)
+                    elif refill_type == "Energy":
+                        if current[1] == 0:
+                            self.refills.update({self.base_anchor: (current[0], refill_value, current[2])})
+                            self.refill_events.append(f"E.{self.base_anchor}")
+                        self.refill_type = "E."
+                    elif refill_type == "Checkpoint":
+                        self.refills.update({self.base_anchor: (current[0], current[1], 1)})
+                        self.refill_events.append(f"C.{self.base_anchor}")
+                        self.refill_type = "C."
+                    elif refill_type == "Full":
+                        self.refills.update({self.base_anchor: (current[0], current[1], 2)})
+                        self.refill_events.append(f"F.{self.base_anchor}")
+                        self.refill_type = "F."
                     else:
-                        req2 = line
-                        should_convert = True
+                        raise ValueError(
+                            f"{refill_type} is not a valid refill type (at line {i}).\n"
+                            f"Parsed text:\n{full_text}\n"
+                            f"Second step text:\n{sec_text}"
+                        )
 
-                else:
-                    try:
-                        path_diff = try_group(r_difficulty, line, end=-1)  # moki, gorlek, kii, unsafe
-                        self.difficulty = convert_diff[path_diff]
-                        req2 = line[try_end(r_difficulty, line) + 1 :]  # Can be empty
-                    except RuntimeError as e:
-                        print(f"Failed to find the difficulty in line {i}.\nReason: {e}")
-                        self.difficulty = convert_diff["moki"]
-                        req2 = line  # Can be empty
-                    if req2:
-                        if req2[-1] == ":":
-                            req2 = req2[:-1]
-                        else:
-                            should_convert = True
+                    self.target_name = self.refill_type + self.base_anchor
 
-            elif indent == 3:
-                req3, req4, req5 = "", "", ""
-                if not self.anchor:  # Only happens with `requirement:` or `region`, ignore it
-                    continue
-                if line[-1] == ":":
-                    req3 = line[:-1]
-                else:
-                    req3 = line
-                    should_convert = True
-
-            elif indent == 4:
-                req4, req5 = "", ""
-                if not self.anchor:  # Only happens with `requirement:` or `region`, ignore it
-                    continue
-                if line[-1] == ":":
-                    req4 = line[:-1]
-                else:
-                    req4 = line
-                    should_convert = True
-
-            elif indent == 5:
-                req5 = ""
-                if not self.anchor:  # Only happens with `requirement:` or `region`, ignore it
-                    continue
-                req5 = line
-                should_convert = True
-
-            else:
-                raise NotImplementedError(f"Too many indents ({indent}) on line {i}.\n{line}")
-
-            if should_convert:
-                self.req = req1
-                if indent >= 2:
-                    if self.req and req2:  # req1 can be empty, same for req2
-                        self.req += f", {req2}"
-                    elif req2:  # Case where req1 empty, req2 non-empty
-                        self.req = req2
-                if indent >= 3:
-                    if self.req:
-                        self.req += f", {req3}"
+                    if match_refill.end() == len(sec_text):  # No colon at the end: free refill
+                        req_text = "free"
                     else:
-                        self.req = req3
-                if indent >= 4:
-                    self.req += f", {req4}"
-                if indent >= 5:
-                    self.req += f", {req5}"
-                self.req = self.req.replace(
-                    ":", ","
-                )  # In some cases, a colon is used in place of a coma, regroup the two cases
-                self.convert()
+                        req_text = sec_text[match_refill.end():]
+                    self.convert(req_text)
+                    continue
+
+                elif match_path_type:
+                    self.is_conn = bool(match_path_type.group(1) == "conn")
+                    self.target_name = match_path_type.group(2)
+                    self.convert(sec_text[match_path_type.end():])
+                    continue
+                elif self.base_anchor and self.target_name:  # Parse the remaining path instead if anchor + path_type defined
+                    self.convert(sec_text)
+                    continue
+
+                raise ValueError(
+                    f"Line {i}: could not parse the type of path during the second step.\n"
+                    f"Parsed text:\n{full_text}\n"
+                    f"Second step text:\n{sec_text}"
+                )
 
         self.write_files()
 
-        # Convert the parsed line into lists of requirements
 
 
 def generate_rules(is_ut=False):
