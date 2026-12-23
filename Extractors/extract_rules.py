@@ -11,6 +11,7 @@ from typing import Any
 # %% Data and global variables
 
 
+# TODO See for TP names here and in the options
 name_convert: dict[str, str] = {  # Translation of the item names
     "DoubleJump": "Double Jump",
     "WaterDash": "Water Dash",
@@ -109,8 +110,14 @@ energy_glitches = {
     "HammerSJump": "HammerSJump",
     "SentryBurn": "Sentry",
     "SpearBreak": "Spear",
+    "FlashSwap": "Flash",
     "SentrySwap": "Sentry",
     "BlazeSwap": "Blaze",
+    "AbilitySwap": "AbilitySwap",
+    "RegenJump": "Regenerate",
+    "GrenadeJump": "Grenade",
+    "GrenadeCancel": "Grenade",
+    "BowCancel": "Bow",
     "GrenadeRedirect": "Grenade",
     "SentryRedirect": "Sentry",
     "SpearJump": "Spear",
@@ -123,10 +130,6 @@ wall_glitches = {"ShurikenBreak": "shuriken", "SentryBreak": "sentry"}
 inf_glitches = {
     "HammerBreak": "Hammer",
     "LaunchSwap": "Launch",
-    "FlashSwap": "Flash",
-    "GrenadeJump": "Grenade",
-    "GrenadeCancel": "Grenade",
-    "BowCancel": "Bow",
     "GlideJump": "Glide",
     "CoyoteHammerJump": "Hammer",
     "WallHammerJump": "Hammer",
@@ -137,15 +140,16 @@ inf_glitches = {
 
 # Glitches that can be used infinitely, and use two skills
 other_glitches = {
-    "WaveDash": "can_wavedash(s, p)",
+    "Wavedash": "can_wavedash(s, p)",
     "AerialHammerJump": "can_hammerjump(s, p)",
     "SwordJump": "can_swordjump(s, p)",
     "GlideHammerJump": "can_glidehammerjump(s, p)",
     "GlideBashChain": "can_glidebashchain(s, p)",
     "DoubleJumpBashChain": "can_doublejumpbashchain(s, p)",
+    "DashBashChain": "can_dashbashchain(s, p)",
     "LaunchBashChain": "can_launchbashchain(s, p)",
-    "PauseFloat": "can_pausefloat()",
-    "RemoveKillPlane": "can_removekillplane()",
+    "PauseFloat": "free",
+    "RemoveKillPlane": "free",
 }
 
 regions_free = {
@@ -274,6 +278,7 @@ class RuleExtractor:
         ### Storing the data to write to the files
         # Store the parsed text for each difficulty
         self.list_rules: list[str] = [moki, gorlek, gorlek_glitch, kii, kii_glitch, unsafe, unsafe_glitch]
+        # self.list_rules: list[str, set[str], str]
         # Store the entrance names (for the AP Entrance classes, not the entrance randomization data)
         self.entrances: list[str] = []
         # Contain the refill info per region in a tuple: (life, energy, type)
