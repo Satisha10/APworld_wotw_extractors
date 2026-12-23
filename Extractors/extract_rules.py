@@ -9,9 +9,7 @@ from dataclasses import dataclass, field
 import re
 from typing import Any
 
-# TODO Add tags for glitches
 # TODO AP World for new rule format + glitches + life renamed
-# TODO Verify that energy_glitches adds the =1 by default
 
 # %% Data and global variables
 
@@ -244,7 +242,7 @@ class RuleExtractor:
         # TODO Reorganize and document better
         ### Storing the data to write to the files
         # Store the parsed data
-        self.list_rules: list[Rule]
+        self.list_rules: list[Rule] = []
         # Store the entrance names (for the AP Entrance classes, not the entrance randomization data)
         self.entrances: list[str] = []
         # Contain the refill info per region in a tuple: (life, energy, type)
@@ -337,7 +335,7 @@ class RuleExtractor:
         if conn_name not in self.entrances:
             self.entrances.append(conn_name)
 
-        self.current_rule = Rule(entrance_name=self.conn_name, difficulty=self.difficulty)
+        self.current_rule = Rule(entrance_name=conn_name, difficulty=self.difficulty)
 
         s_req = self.req.split(",")
         for elem in s_req:
@@ -388,11 +386,21 @@ class RuleExtractor:
         events = sorted(self.events)
         quests = sorted(self.quests)
 
+        # Rules
+        rules_txt = (
+            header
+            + imports
+            + "rules_data: list[tuple[str, str, set[str], Callable]] = [\n"  # TODO Callable hint ?
+            + "# Tuple: (entrance name, difficulty, glitch tags, path rule)\n"
+        )
+        for rule in self.list_rules:
+            rules_txt += f'("{rule.entrance_name}", "{rule.difficulty}", {rule.tags}, {rule.rule}),\n'
+        rules_txt += "]\n"
         # Entrances
         ent_txt = header + "entrance_table: list[str] = [\n"
         for entrance in self.entrances:
             ent_txt += f'    "{entrance}",\n'
-        ent_txt += "    ]\n"
+        ent_txt += "]\n"
 
         # Refills
         ref_txt = header + (
@@ -405,17 +413,17 @@ class RuleExtractor:
         ref_txt += "    }\n\nrefill_events: list[str] = [\n"
         for refill_name in self.refill_events:
             ref_txt += f'    "{refill_name}",\n'
-        ref_txt += "    ]\n"
+        ref_txt += "]\n"
 
         # ERData
         door_txt = header + "doors_vanilla: list[tuple[str, str]] = [  # Vanilla door connections\n"
         for door_tuple in self.doors_vanilla:
             door_txt += f"    {door_tuple},\n"
-        door_txt += "    ]\n\n\n"
+        door_txt += "]\n\n\n"
         door_txt += "doors_map: dict[str, int] = {  # Mapping to door ID\n"
         for door, value in self.doors_map.items():
             door_txt += f'    "{door}": {value},\n'
-        door_txt += "    }\n"
+        door_txt += "}\n"
 
         # Regions
         region_txt = (
@@ -425,32 +433,24 @@ class RuleExtractor:
         )
         for region, data in self.anchor_data.items():
             region_txt += f'    "{region}": {data},\n'
-        region_txt += "    }\n"
+        region_txt += "}\n"
 
         # Quests
         quest_txt = header + "quest_table: list[str] = [\n"
         for quest in quests:
             quest_txt += f'    "{quest}",\n'
-        quest_txt += "    ]\n"
+        quest_txt += "]\n"
 
         # Events
         event_txt = header + "event_table: list[str] = [\n"
         for event in events:
             event_txt += f'    "{event}",\n'
-        event_txt += "    ]\n"
-
-        with open("Events.py", "w") as file:
-            file.write(header + event_txt)
-            print("The file Events.py has been successfully created.")
+        event_txt += "]\n"
 
         # Write files
-        # TODO Handle new list_rules
         rules_file_name = "RulesUTGlitch.py" if self.is_ut else "Rules.py"
         with open(rules_file_name, "w") as w_file:
-            for j in range(7):
-                if j == 0 and self.is_ut:  # Moki rules are always there, no need to consider ut_glitch for them
-                    continue
-                w_file.write(self.list_rules[j])
+            w_file.write(rules_txt)
             print(f"The file `{rules_file_name}` has been successfully created.")
         with open("Entrances.py", "w") as w_file:
             w_file.write(ent_txt)
@@ -463,13 +463,13 @@ class RuleExtractor:
             print("The file `ERData.py` has been successfully created.")
         with open("Regions.py", "w") as file:
             file.write(region_txt)
-            print("The file Regions.py has been successfully created.")
+            print("The file `Regions.py` has been successfully created.")
         with open("Quests.py", "w") as file:
-            file.write(region_txt)
-            print("The file Quests.py has been successfully created.")
+            file.write(quest_txt)
+            print("The file `Quests.py` has been successfully created.")
         with open("Events.py", "w") as file:
-            file.write(region_txt)
-            print("The file Events.py has been successfully created.")
+            file.write(event_txt)
+            print("The file `Events.py` has been successfully created.")
 
     def parse_and(self) -> None:
         """Parse the list of requirements in the `and` chain, and put the processed information in the `and` lists."""
@@ -492,17 +492,21 @@ class RuleExtractor:
             if elem in other_glitches:  # Glitches that use a function
                 self.glitched = True
                 self.and_other.append(elem)
+                self.current_rule.tags.add(elem)
             elif elem in inf_glitches:  # Glitches that can be used infinitely and only use one skill
                 self.glitched = True
                 current_req = inf_glitches[elem]
                 if current_req not in self.and_skills and current_req != "free":
                     self.and_skills.append(current_req)
+                self.current_rule.tags.add(elem)
             elif elem in energy_glitches:
                 self.glitched = True
                 self.and_resource.append(("energy", (energy_glitches[elem], int(value))))
+                self.current_rule.tags.add(elem)
             elif elem in wall_glitches:
                 self.glitched = True
                 self.and_resource.append(("wall", (wall_glitches[elem], int(value))))
+                self.current_rule.tags.add(elem)
 
             # Check on requirement and not on elem to catch the energy skills without the =
             elif requirement in inf_skills:
@@ -665,14 +669,15 @@ class RuleExtractor:
                 req_txt += temp_txt
 
         if req_txt:
-            tot_txt = start_txt + req_txt + ', "or")\n'
+            tot_txt = start_txt + req_txt
         else:
-            tot_txt = start_txt + 'True, "or")\n'
+            tot_txt = start_txt + 'True'
 
         # Add the current rule to the list and reset
         self.current_rule.rule = tot_txt
         self.list_rules.append(self.current_rule)
-        self.current_rule = Rule()
+        # Keep the entrance_name and difficulty in case there are multiple rules made from the same line
+        self.current_rule = Rule(entrance_name=self.current_rule.entrance_name, difficulty=self.current_rule.difficulty)
 
 
     def create_entrance_rules(self) -> None:
