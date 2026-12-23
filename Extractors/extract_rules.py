@@ -5,8 +5,13 @@ Run `parse_rules()` to extract the rules from the `paths.wotwl` file.
 See https://github.com/ori-community/wotw-seedgen/tree/main/wotw_seedgen to get this file.
 """
 
+from dataclasses import dataclass, field
 import re
 from typing import Any
+
+# TODO Add tags for glitches
+# TODO AP World for new rule format + glitches + life renamed
+# TODO Verify that energy_glitches adds the =1 by default
 
 # %% Data and global variables
 
@@ -161,6 +166,13 @@ regions_free = {
 }  # Regions without requirements on Regenerate/max life
 
 
+@dataclass
+class Rule:
+    entrance_name: str = "UNKNOWN_NAME"
+    difficulty: str = "moki"
+    tags: set[str] = field(default_factory=set)
+    rule: str = ""
+
 # %% Text initialisations
 
 header = (
@@ -228,57 +240,11 @@ class RuleExtractor:
     def __init__(self, is_ut: bool = False):
 
         self.is_ut = is_ut  # Generate output files for UT, which consist in adding the glitched item.
-        suffix = "_ut_glitch" if self.is_ut else ""
 
-        # Moki, Gorlek, Kii and Unsafe rules respectively
-        moki = (
-            header + imports + f"def set_moki_rules{suffix}(w: WotWWorld):\n"
-            '    """Moki (or easy, default) rules."""\n'
-            "    p = w.player\n"
-            "    o = w.options\n"
-        )
-        gorlek = header + imports if self.is_ut else ""
-        gorlek += (
-            f"\n\ndef set_gorlek_rules{suffix}(w: WotWWorld):\n"
-            '    """Gorlek (or medium) rules."""\n'
-            "    p = w.player\n"
-            "    o = w.options\n"
-        )
-        gorlek_glitch = (
-            f"\n\ndef set_gorlek_glitched_rules{suffix}(w: WotWWorld):\n"
-            '    """Gorlek (or medium) rules with glitches"""\n'
-            "    p = w.player\n"
-            "    o = w.options\n"
-        )
-        kii = (
-            f"\n\ndef set_kii_rules{suffix}(w: WotWWorld):\n"
-            '    """Kii (or hard) rules"""\n'
-            "    p = w.player\n"
-            "    o = w.options\n"
-        )
-        kii_glitch = (
-            f"\n\ndef set_kii_glitched_rules{suffix}(w: WotWWorld):\n"
-            '    """Kii (or hard) rules with glitches."""\n'
-            "    p = w.player\n"
-            "    o = w.options\n"
-        )
-        unsafe = (
-            f"\n\ndef set_unsafe_rules{suffix}(w: WotWWorld):\n"
-            '    """Unsafe rules."""\n'
-            "    p = w.player\n"
-            "    o = w.options\n"
-        )
-        unsafe_glitch = (
-            f"\n\ndef set_unsafe_glitched_rules{suffix}(w: WotWWorld):\n"
-            '    """Unsafe rules with glitches."""\n'
-            "    p = w.player\n"
-            "    o = w.options\n"
-        )
-
+        # TODO Reorganize and document better
         ### Storing the data to write to the files
-        # Store the parsed text for each difficulty
-        self.list_rules: list[str] = [moki, gorlek, gorlek_glitch, kii, kii_glitch, unsafe, unsafe_glitch]
-        # self.list_rules: list[str, set[str], str]
+        # Store the parsed data
+        self.list_rules: list[Rule]
         # Store the entrance names (for the AP Entrance classes, not the entrance randomization data)
         self.entrances: list[str] = []
         # Contain the refill info per region in a tuple: (life, energy, type)
@@ -304,6 +270,8 @@ class RuleExtractor:
         self.target_name: str | None = None  # Name of the targeted anchor/pickup/state accessed by the path.
         # True if the parsed path is a connection between two anchors (used for region requirements).
         self.is_conn = False
+
+        self.current_rule: Rule = Rule()
 
         self.glitched = False  # Whether the current path involves glitches
         self.difficulty = 0  # Difficulty of the path
@@ -343,11 +311,11 @@ class RuleExtractor:
         req_text = req_text.replace(":", ",")
         match_diff = r_difficulty.search(req_text)
         if match_diff:
-            self.difficulty = difficulty_map[match_diff.group(1)]
+            self.difficulty = match_diff.group(1)
             self.req = req_text.replace(match_diff.group(1) + ",", "")
         else:
             # print(f"{self.base_anchor} to {self.target_name}: missing difficulty.\nParsed text: {req_text}")
-            self.difficulty = 0
+            self.difficulty = "moki"
             self.req = req_text
 
         # Get the requirements when entering a new area.
@@ -368,6 +336,8 @@ class RuleExtractor:
         conn_name = f"{self.base_anchor} -> {self.target_name}"
         if conn_name not in self.entrances:
             self.entrances.append(conn_name)
+
+        self.current_rule = Rule(entrance_name=self.conn_name, difficulty=self.difficulty)
 
         s_req = self.req.split(",")
         for elem in s_req:
@@ -474,6 +444,7 @@ class RuleExtractor:
             print("The file Events.py has been successfully created.")
 
         # Write files
+        # TODO Handle new list_rules
         rules_file_name = "RulesUTGlitch.py" if self.is_ut else "Rules.py"
         with open(rules_file_name, "w") as w_file:
             for j in range(7):
@@ -598,7 +569,7 @@ class RuleExtractor:
 
     def append_rule(self, use_or_resource: bool = True, or_glitch_loop: bool = False) -> None:
         """
-        Add the text to the rules list.
+        Add the text to the current rule.
 
         When use_or_resource is set to False, only the resources from the `and` chain are used.
         This happens when looping through or_glitch or using or_skills.
@@ -606,7 +577,7 @@ class RuleExtractor:
         or_glitch_loop indicates that it is looping through the glitches of the or chain. As such, it will exclude
         anything else from an or chain (i.e. or_resource and or_skills)
         """
-        start_txt = f'    ar(w.get_entrance("{self.base_anchor} -> {self.target_name}"), lambda s: '
+        start_txt = 'lambda s: '
         req_txt = ""
 
         if self.is_ut:
@@ -698,12 +669,11 @@ class RuleExtractor:
         else:
             tot_txt = start_txt + 'True, "or")\n'
 
-        if self.glitched:
-            difficulty_index = self.difficulty + 1
-        else:
-            difficulty_index = self.difficulty
+        # Add the current rule to the list and reset
+        self.current_rule.rule = tot_txt
+        self.list_rules.append(self.current_rule)
+        self.current_rule = Rule()
 
-        self.list_rules[difficulty_index] += tot_txt
 
     def create_entrance_rules(self) -> None:
         """Add to list_rules and the entrances some connection rules for the doors."""
@@ -712,14 +682,14 @@ class RuleExtractor:
         # Link the door to the anchor (the connection from anchor to door can have a rule and is done in append_rule)
         # Also check for the region requirements when exiting a door
         if area in regions_free:
-            self.list_rules[0] += (
-                f'    ar(w.get_entrance("{self.base_anchor} (Door) -> {self.base_anchor}"), lambda s: True, "or")\n'
-            )
+            rule = "lambda s: True"
         else:
-            self.list_rules[0] += (
-                f'    ar(w.get_entrance("{self.base_anchor} (Door) -> {self.base_anchor}"), '
-                f'lambda s: s.has("danger_{area}", p), "or")\n'
-            )
+            rule = f'lambda s: s.has("danger_{area}", p)'
+        self.list_rules.append(Rule(
+            entrance_name=f"{self.base_anchor} (Door) -> {self.base_anchor}",
+            difficulty="moki",
+            rule=rule,
+        ))
         self.entrances.append(f"{self.base_anchor} (Door) -> {self.base_anchor}")
 
     def run(self) -> None:
@@ -833,10 +803,11 @@ class RuleExtractor:
                         continue
                     if match_id:
                         self.doors_map.setdefault(self.base_anchor + " (Door)", match_id.group(1))
+                        self.create_entrance_rules()
                         continue
                     if match_target:
                         self.doors_vanilla.append((self.base_anchor + " (Door)", match_target.group(1) + " (Door)"))
-                        self.door_target = match_target.group(1) + " (Door)"  # TODO Check right name
+                        self.door_target = match_target.group(1) + " (Door)"
                         continue
                     raise ValueError(
                         f"Line {i}: could not find 'id', 'target' or 'enter' keyword while parsing the entrance.\n"
@@ -844,7 +815,7 @@ class RuleExtractor:
                         f"Entrance text:\n{entrance_text}\n"
                         f"Stack: {stack}"
                     )
-                elif match_refill:  # TODO Prefix not applied
+                elif match_refill:
                     refill_data = match_refill.group(1).split("=")
                     if len(refill_data) == 1:
                         refill_type, refill_value = refill_data[0], 0
@@ -856,7 +827,7 @@ class RuleExtractor:
                         if current[0] == 0:
                             self.refills.update({self.base_anchor: (refill_value, current[1], current[2])})
                             self.refill_events.append(f"L.{self.base_anchor}")
-                        self.refill_type = "L."  # TODO Rename (refill_prefix ?)
+                        self.refill_type = "L."
                     elif refill_type == "Energy":
                         if current[1] == 0:
                             self.refills.update({self.base_anchor: (current[0], refill_value, current[2])})
