@@ -1,8 +1,8 @@
 """
 Extracts the list of items and locations in Ori and the Will of the Wisps.
 
-The data is extracted from the `Items_data.csv` and `loc_data.csv` files.
-See https://github.com/ori-community/wotw-seedgen/tree/main/wotw_seedgen for loc_data.csv.
+The data is extracted from the `Items_data.csv` and `pickups.csv` files.
+See https://github.com/ori-community/wotw-seedgen/tree/main/wotw_seedgen for pickups.csv.
 """
 
 import os
@@ -73,18 +73,23 @@ def extract_locs(override=False):
         '"""\n\n\n'
     )
 
-    with open("./loc_data.csv", "r") as file:
+    with open("./pickups.csv", "r") as file:
         temp = file.readlines()
 
     loc_txt = header + "loc_table = {\n"
 
     for line in temp[1:]:
         data = line.split(", ")
-        loc_id = compute_id(prefix, "location", data[5], data[7], data[8])
+        group, state_cond = data[1].split("|")
+        if " >= " in state_cond:
+            state, value = state_cond.split(" >= ")
+        else:
+            state, value = state_cond, ""
+        loc_id = compute_id(prefix, "location", group, state, value)
         if loc_id in store:
             raise ValueError(
                 f"{loc_id} duplicated.\n"
-                f"Group = {data[5]}, State = {data[7]}, Value = {data[8]}, Location = {data[0]}"
+                f"Group = {group}, State = {state}, Value = {value}, Location = {data[0]}"
             )
         store.append(loc_id)
         loc_txt += f'    "{data[0]}": {loc_id},\n'
