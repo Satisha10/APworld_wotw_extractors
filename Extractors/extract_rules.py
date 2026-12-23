@@ -48,9 +48,9 @@ r_trailing = re.compile(r" *$")  # Trailing space
 ### First step of parsing
 r_requirement = re.compile(r"requirement ([a-zA-Z.]*):")
 # Match anchor data only with the coordiantes part
-r_anchor_coord = re.compile(r"anchor ([a-zA-Z.]*) at ([-\d]*),([-\d]*):")  
+r_anchor_coord = re.compile(r"anchor ([a-zA-Z.]*) at ([-\d]*),([-\d]*):")
 # Match anchor data with or without the coordiantes part
-r_anchor = re.compile(r"anchor ([a-zA-Z.]*).*?:") 
+r_anchor = re.compile(r"anchor ([a-zA-Z.]*).*?:")
 r_region = re.compile(r"region ([a-zA-Z.]*):")
 
 ### Second step of parsing
@@ -217,6 +217,7 @@ def parse_combat(content: str) -> list[tuple[str, str]]:
 
 # %% Extractor
 
+
 class RuleExtractor:
     """Rule extractor. Use the `run` method to parse the data."""
 
@@ -281,16 +282,24 @@ class RuleExtractor:
         self.doors_map: dict[str, int] = {}  # Mapping from door name to door ID
         self.doors_vanilla: list[tuple[str, str]] = []  # Vanilla connections between the doors
         self.anchor_data: dict[str, tuple[bool, int, int]] = {}  # Anchor data. name: (can_spawn, X, Y).
-        self.events: list[str] = []  # Event/state list
-        self.locations_id: dict[str, int]  # Map from location name to ID
-        # TODO Get that from extract_items
+        self.rule_events: set[str] = set()  # Names of events that occur inside the rules, used to detect quests.
+        self.pickups: set[str] = set()  # Names of pickups/locations
+        self.quests: set[str] = set()  # Names of quests (pickup + state)
+        self.events: set[str] = {  # Event/state names
+            "Combat.Ranged",
+            "Combat.Aerial",
+            "Combat.Dangerous",
+            "Combat.Shielded",
+            "Combat.Bat",
+            "Combat.Sand",
+        }
 
         # Global variables
         self.base_anchor: str | None = None  # Name of the current anchor
         self.target_name: str | None = None  # Name of the targeted anchor/pickup/state accessed by the path.
         # True if the parsed path is a connection between two anchors (used for region requirements).
-        self.is_conn = False  
-        
+        self.is_conn = False
+
         self.glitched = False  # Whether the current path involves glitches
         self.difficulty = 0  # Difficulty of the path
         self.req = ""  # Full requirement
@@ -309,7 +318,7 @@ class RuleExtractor:
         self.or_glitch: list[str] = []
 
         self.target_area = ""  # Area of the path_name anchor
-        
+
         self.door_target: str | None = None  # Name of the target door region, used in the enter rules.
 
     def convert(self, req_text: str) -> None:
@@ -348,7 +357,7 @@ class RuleExtractor:
 
             # Apply the region requirements if the regions differ, or if exiting a door (in case door rando is used).
             # Skip it for some regions as they don't have any danger requirement.
-            if i_area != f_area and f_area not in regions_free:
+            if self.is_conn and i_area != f_area and f_area not in regions_free:
                 self.target_area = f_area
 
         conn_name = f"{self.base_anchor} -> {self.target_name}"
@@ -400,38 +409,66 @@ class RuleExtractor:
 
     def write_files(self) -> None:
         """Write the extracted data into output files."""
-        # TODO Regions files
+        # Sort the sets for deterministic results
+        events = sorted(self.events)
+        quests = sorted(self.quests)
+
+        # Entrances
         ent_txt = header + "entrance_table: list[str] = [\n"
         for entrance in self.entrances:
             ent_txt += f'    "{entrance}",\n'
-        ent_txt = ent_txt[:-2]
-        ent_txt += "\n    ]\n"
+        ent_txt += "    ]\n"
 
+        # Refills
         ref_txt = header + (
             "refills: dict[str, tuple[int, int, int]] = {  "
-            "# key: region name. Tuple: [amount of life bulbs, energy restored, refill type]\n"
+            "# key: region name. Tuple: (amount of life bulbs, energy restored, refill type)\n"
         )
         ref_txt += "    # For refill type: 0 is no refill, 1 is Checkpoint, 2 is Full refill.\n"
         for region, info in self.refills.items():
             ref_txt += f'    "{region}": {info},\n'
-        ref_txt = ref_txt[:-2]
-        ref_txt += "\n    }\n\n" "refill_events: list[str] = [\n"
+        ref_txt += "    }\n\nrefill_events: list[str] = [\n"
         for refill_name in self.refill_events:
             ref_txt += f'    "{refill_name}",\n'
-        ref_txt = ref_txt[:-2]
-        ref_txt += "\n    ]\n"
+        ref_txt += "    ]\n"
 
+        # ERData
         door_txt = header + "doors_vanilla: list[tuple[str, str]] = [  # Vanilla door connections\n"
         for door_tuple in self.doors_vanilla:
             door_txt += f"    {door_tuple},\n"
-        door_txt = door_txt[:-2]
-        door_txt += "\n    ]\n\n\n"
+        door_txt += "    ]\n\n\n"
         door_txt += "doors_map: dict[str, int] = {  # Mapping to door ID\n"
         for door, value in self.doors_map.items():
             door_txt += f'    "{door}": {value},\n'
-        door_txt = door_txt[:-2]
-        door_txt += "\n    }\n"
+        door_txt += "    }\n"
 
+        # Regions
+        region_txt = (
+            header
+            + "# key: region name. Tuple: (whether spawning there is allowed, X coordinate, Y coordinate)\n"
+            + "region_table: dict[str, tuple[bool, int, int]] = {\n"
+        )
+        for region, data in self.anchor_data.items():
+            region_txt += f'    "{region}": {data},\n'
+        region_txt += "    }\n"
+
+        # Quests
+        quest_txt = header + "quest_table: list[str] = [\n"
+        for quest in quests:
+            quest_txt += f'    "{quest}",\n'
+        quest_txt += "    ]\n"
+
+        # Events
+        event_txt = header + "event_table: list[str] = [\n"
+        for event in events:
+            event_txt += f'    "{event}",\n'
+        event_txt += "    ]\n"
+
+        with open("Events.py", "w") as file:
+            file.write(header + event_txt)
+            print("The file Events.py has been successfully created.")
+
+        # Write files
         rules_file_name = "RulesUTGlitch.py" if self.is_ut else "Rules.py"
         with open(rules_file_name, "w") as w_file:
             for j in range(7):
@@ -448,6 +485,15 @@ class RuleExtractor:
         with open("ERData.py", "w") as w_file:
             w_file.write(door_txt)
             print("The file `ERData.py` has been successfully created.")
+        with open("Regions.py", "w") as file:
+            file.write(region_txt)
+            print("The file Regions.py has been successfully created.")
+        with open("Quests.py", "w") as file:
+            file.write(region_txt)
+            print("The file Quests.py has been successfully created.")
+        with open("Events.py", "w") as file:
+            file.write(region_txt)
+            print("The file Events.py has been successfully created.")
 
     def parse_and(self) -> None:
         """Parse the list of requirements in the `and` chain, and put the processed information in the `and` lists."""
@@ -502,6 +548,9 @@ class RuleExtractor:
             elif elem == "Combat":
                 self.and_resource += parse_combat(value)
             else:  # Case of an event
+                self.rule_events.add(elem)
+                if elem in self.pickups:  # Quests are both events and pickups
+                    self.quests.add(elem)
                 self.and_skills.append(elem)
 
     def order_or(self, or_chain: list[str]) -> None:
@@ -520,12 +569,7 @@ class RuleExtractor:
                 value = 0
 
             # Find the glitches (not parsed here)
-            if (
-                elem in other_glitches
-                or elem in inf_glitches
-                or elem in energy_glitches
-                or elem in wall_glitches
-            ):
+            if elem in other_glitches or elem in inf_glitches or elem in energy_glitches or elem in wall_glitches:
                 self.or_glitch.append(requirement)
 
             # Check on requirement and not on elem to catch the energy skills without the =
@@ -541,6 +585,9 @@ class RuleExtractor:
             elif elem == "Combat":
                 self.or_resource += parse_combat(value)
             else:  # Case of an event
+                self.rule_events.add(elem)
+                if elem in self.pickups:  # Quests are both events and pickups
+                    self.quests.add(elem)
                 self.or_skills.append(elem)
             # Keystone, Ore and Spirit Light never appear in an `or` chain
 
@@ -676,15 +723,13 @@ class RuleExtractor:
             source_text = file.readlines()
 
         stack: list[str] = []
-    
-        self.base_anchor = None
-        self.target_name = None
-    
+
         for i, line in enumerate(source_text):  # Line number is only used for debug
             # TODO reset important variables (anchor...)
             self.base_anchor = None
             self.target_name = None
             self.refill_type = None
+            self.is_conn = False
             # Parse the line text
             comment_match = r_comment.search(line)  # Remove the comments
             if comment_match:
@@ -704,6 +749,7 @@ class RuleExtractor:
                 indent = (match_indent.end() + 1) // 2
                 line = line[match_indent.end() :]  # Remove the indents from the text
 
+            stack = stack[:indent]  # Remove data after the current indent level
             if line[-1] == ":":  # Indentation on next step, don't parse the data
                 if len(stack) < indent:
                     print(
@@ -712,8 +758,7 @@ class RuleExtractor:
                     )
                 for _ in range(indent - len(stack)):  # Fill with empty strings
                     stack.append("")
-                
-                stack = stack[:indent]  # Remove data after the current indent level
+
                 stack.append(line)
 
             else:  # Parse data
@@ -721,23 +766,22 @@ class RuleExtractor:
                 # Remove spaces next to colons and commas
                 full_text = re.sub(" *: *", ":", full_text)
                 full_text = re.sub(" *, *", ",", full_text)
-                
+
                 # First step: look for requirement, anchor or region and remove it for the next step
                 match_req = r_requirement.search(full_text)
                 match_region = r_region.search(full_text)
                 match_anchor_coord = r_anchor_coord.search(full_text)
                 match_anchor = r_anchor.search(full_text)
-                
+
                 if match_req:
                     self.base_anchor = "Menu"
                     self.target_name = match_req.group(1)
-                    self.is_conn = True
-                    sec_text = full_text[match_req.end():]
+                    sec_text = full_text[match_req.end() :]
                 elif match_region:
                     self.base_anchor = "Menu"
                     self.target_name = f"danger_{match_region.group(1)}"
                     self.is_conn = True
-                    sec_text = full_text[match_region.end():]
+                    sec_text = full_text[match_region.end() :]
                 elif match_anchor:
                     self.base_anchor = match_anchor.group(1)
                     if match_anchor_coord:
@@ -748,18 +792,18 @@ class RuleExtractor:
                         self.anchor_data.setdefault(self.base_anchor, anchor_data)
                     if self.base_anchor not in self.refills:
                         self.refills.setdefault(self.base_anchor, (0, 0, 0))
-                    sec_text = full_text[match_anchor.end():]
+                    sec_text = full_text[match_anchor.end() :]
                 else:
                     raise ValueError(
                         f"Failed to parse line {i}: could not detect a 'requirement', 'region' or 'anchor' keyword.\n"
                         f"Parsed text:\n{full_text}"
                     )
-                
-                # Second step: 
+
+                # Second step:
                 match_path_type = r_path_type.search(sec_text)
                 match_entrance = r_entrance.search(sec_text)
                 match_refill = r_refill.search(sec_text)
-                
+
                 if not match_entrance:
                     self.door_target = None  # Reset the door target data only when the 'entrance' clause is over.
 
@@ -767,7 +811,7 @@ class RuleExtractor:
                     self.anchor_data[self.base_anchor] = (False, 0, 0)
                     continue
                 elif match_entrance:
-                    entrance_text = sec_text[match_entrance.end():]
+                    entrance_text = sec_text[match_entrance.end() :]
                     match_id = r_id.search(entrance_text)
                     match_target = r_target.search(entrance_text)
                     match_enter = r_enter.search(entrance_text)
@@ -780,7 +824,7 @@ class RuleExtractor:
                                 f"Entrance text:\n{entrance_text}"
                             )
                         self.target_name = self.door_target
-                        self.convert(entrance_text[match_enter.end():])
+                        self.convert(entrance_text[match_enter.end() :])
                         continue
                     if match_id:
                         self.doors_map.setdefault(self.base_anchor + " (Door)", match_id.group(1))
@@ -792,7 +836,8 @@ class RuleExtractor:
                     raise ValueError(
                         f"Line {i}: could not find 'id', 'target' or 'enter' keyword while parsing the entrance.\n"
                         f"Parsed text:\n{full_text}\n"
-                        f"Entrance text:\n{entrance_text}"
+                        f"Entrance text:\n{entrance_text}\n"
+                        f"Stack: {stack}"
                     )
                 elif match_refill:  # TODO Prefix not applied
                     refill_data = match_refill.group(1).split("=")
@@ -800,7 +845,7 @@ class RuleExtractor:
                         refill_type, refill_value = refill_data[0], 0
                     else:
                         refill_type, refill_value = refill_data
-                    
+
                     current = self.refills[self.base_anchor]
                     if refill_type == "Life":
                         if current[0] == 0:
@@ -832,16 +877,27 @@ class RuleExtractor:
                     if match_refill.end() == len(sec_text):  # No colon at the end: free refill
                         req_text = "free"
                     else:
-                        req_text = sec_text[match_refill.end():]
+                        req_text = sec_text[match_refill.end() :]
                     self.convert(req_text)
                     continue
 
                 elif match_path_type:
-                    self.is_conn = bool(match_path_type.group(1) == "conn")
+                    path_type = match_path_type.group(1)
                     self.target_name = match_path_type.group(2)
-                    self.convert(sec_text[match_path_type.end():])
+                    if path_type == "pickup":
+                        self.pickups.add(self.target_name)
+                        # For quest items: they should be in both pickups and quests
+                        if self.target_name in self.rule_events:
+                            self.quests.add(self.target_name)
+                    elif path_type == "state":
+                        self.events.add(self.target_name)
+
+                    self.is_conn = bool(match_path_type.group(1) == "conn")
+                    self.convert(sec_text[match_path_type.end() :])
                     continue
-                elif self.base_anchor and self.target_name:  # Parse the remaining path instead if anchor + path_type defined
+                elif (
+                    self.base_anchor and self.target_name
+                ):  # Parse the remaining path instead if anchor + path_type defined
                     self.convert(sec_text)
                     continue
 
@@ -854,8 +910,10 @@ class RuleExtractor:
         self.write_files()
 
 
-
 def generate_rules(is_ut=False):
     """Generate the extracted files by running a RuleExtractor instance."""
     extractor = RuleExtractor(is_ut=is_ut)
     extractor.run()
+
+
+generate_rules()
