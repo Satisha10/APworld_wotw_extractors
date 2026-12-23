@@ -181,7 +181,7 @@ header = (
     '"""\n\n\n'
 )
 
-imports = (
+rule_imports = (
     "from __future__ import annotations\n\n"
     "from ..RulesFunctions import *\n"
     "from worlds.generic.Rules import add_rule as ar\n\n"
@@ -189,6 +189,19 @@ imports = (
     "if TYPE_CHECKING:\n"
     "    from .. import WotWWorld\n\n\n"
 )
+
+rule_function_pre = """
+def create_rules(w: WotWWorld):
+    p = w.player
+    o = w.options
+"""
+
+# TODO rule_needed to implement
+rule_function_post = """
+    for rule in rule_data:
+        if is_rule_needed(rule, o):
+            ar(w.get_entrance(rule[0]), rule[3], "or")
+"""
 
 # %% Helpers
 
@@ -389,13 +402,16 @@ class RuleExtractor:
         # Rules
         rules_txt = (
             header
-            + imports
-            + "rules_data: list[tuple[str, str, set[str], Callable]] = [\n"  # TODO Callable hint ?
-            + "# Tuple: (entrance name, difficulty, glitch tags, path rule)\n"
+            + rule_imports
+            + rule_function_pre
+            + "    rules_data: list[tuple[str, str, set[str], Callable]] = [\n"  # TODO Callable hint ?
+            + "    # Tuple: (entrance name, difficulty, glitch tags, path rule)\n"
         )
         for rule in self.list_rules:
-            rules_txt += f'("{rule.entrance_name}", "{rule.difficulty}", {rule.tags}, {rule.rule}),\n'
-        rules_txt += "]\n"
+            rules_txt += f'        ("{rule.entrance_name}", "{rule.difficulty}", {rule.tags}, {rule.rule}),\n'
+        rules_txt += "    ]\n"
+        rules_txt += rule_function_post
+
         # Entrances
         ent_txt = header + "entrance_table: list[str] = [\n"
         for entrance in self.entrances:
