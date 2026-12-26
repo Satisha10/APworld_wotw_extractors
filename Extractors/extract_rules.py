@@ -60,7 +60,7 @@ r_region = re.compile(r"region ([a-zA-Z.]*):")
 ### Second step of parsing
 r_entrance = re.compile(r"entrance:")
 r_path_type = re.compile(r"(state|refill|pickup|conn) ([a-zA-Z.0-9]*):")
-r_refill = re.compile(r"refill ([a-zA-Z.=]*)")
+r_refill = re.compile(r"refill ([a-zA-Z.=0-9]*)")
 
 ### Parse entrance data
 r_id = re.compile(r"id:(\d*)")
@@ -190,16 +190,20 @@ rule_imports = (
     "    from .. import WotWWorld\n\n\n"
 )
 
+# TODO comment for post section
 rule_function_pre = """
 def create_rules(w: WotWWorld):
     p = w.player
     o = w.options
 """
 
-# TODO rule_needed to implement
+# TODO option name
 rule_function_post = """
+    max_diff = o.difficulty.value()
+    excluded_tags = o.excluded_glitches.value()
+
     for rule in rule_data:
-        if is_rule_needed(rule, o):
+        if is_rule_needed(rule, max_diff, excluded_tags):
             ar(w.get_entrance(rule[0]), rule[3], "or")
 """
 
@@ -842,6 +846,7 @@ class RuleExtractor:
                         refill_type, refill_value = refill_data[0], 0
                     else:
                         refill_type, refill_value = refill_data
+                        refill_value = int(refill_value)
 
                     current = self.refills[self.base_anchor]
                     if refill_type == "Life":
