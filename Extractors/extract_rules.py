@@ -173,38 +173,46 @@ class Rule:
 
 # %% Text initialisations
 
-header = (
-    '"""\n'
-    "Generated file, do not edit manually.\n\n"
-    "See https://github.com/Satisha10/APworld_wotw_extractors for the code.\n"
-    "Generated with `extract_rules.py`.\n"
-    '"""\n\n\n'
-)
+# TODO Check link on the header
+header = '''"""
+Generated file, do not edit manually.
 
-rule_imports = (
-    "from __future__ import annotations\n\n"
-    "from ..RulesFunctions import *\n"
-    "from worlds.generic.Rules import add_rule as ar\n\n"
-    "from typing import TYPE_CHECKING\n"
-    "if TYPE_CHECKING:\n"
-    "    from .. import WotWWorld\n\n\n"
-)
+See https://github.com/Satisha10/APworld_wotw_extractors for the code.
+Generated with `extract_rules.py`.
+"""
 
-# TODO comment for post section
+'''
+
+rule_imports = """
+from __future__ import annotations
+
+from typing import Callable, TYPE_CHECKING
+
+from ..RulesFunctions import *
+
+from worlds.generic.Rules import add_rule
+
+if TYPE_CHECKING:
+    from BaseClasses import CollectionState
+    from .. import WotWWorld"""
+
 rule_function_pre = """
 def create_rules(w: WotWWorld):
     p = w.player
     o = w.options
+    # The file contains a very large list of the rules, and at the very end the calls to 'is_rule_needed' and 'add_rule'
+    # to add only the required rules for the options.
 """
 
 # TODO option name
 rule_function_post = """
     max_diff = o.difficulty.value()
     excluded_tags = o.excluded_glitches.value()
+    glitches = o.glitches.value()
 
     for rule in rule_data:
-        if is_rule_needed(rule, max_diff, excluded_tags):
-            ar(w.get_entrance(rule[0]), rule[3], "or")
+        if is_rule_needed(rule, max_diff, excluded_tags, glitches):
+            add_rule(w.get_entrance(rule[0]), rule[3], "or")
 """
 
 # %% Helpers
@@ -408,7 +416,7 @@ class RuleExtractor:
             header
             + rule_imports
             + rule_function_pre
-            + "    rules_data: list[tuple[str, str, set[str], Callable]] = [\n"  # TODO Callable hint ?
+            + "    rules_data: list[tuple[str, str, set[str], Callable[[CollectionState], bool]]] = [\n"
             + "    # Tuple: (entrance name, difficulty, glitch tags, path rule)\n"
         )
         for rule in self.list_rules:
