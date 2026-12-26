@@ -9,8 +9,6 @@ from dataclasses import dataclass, field
 import re
 from typing import Any
 
-# TODO AP World for new rule format + glitches + life renamed
-
 # %% Data and global variables
 
 
