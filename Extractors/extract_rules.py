@@ -204,9 +204,9 @@ def create_rules(w: WotWWorld):
 
 # TODO option name
 rule_function_post = """
-    max_diff = o.difficulty.value()
-    excluded_tags = o.excluded_glitches.value()
-    glitches = o.glitches.value()
+    max_diff = o.difficulty.value
+    excluded_tags = o.excluded_glitches.value
+    glitches = o.glitches.value
 
     for rule in rule_data:
         if is_rule_needed(rule, max_diff, excluded_tags, glitches):
@@ -270,11 +270,12 @@ class RuleExtractor:
         self.entrances: list[str] = []
         # Contain the refill info per region in a tuple: (life, energy, type)
         self.refills: dict[str, tuple[int, int, int]] = {}
-        self.refill_events: list[str] = []  # Store all the names given to the refill events.
+
         self.doors_map: dict[str, int] = {}  # Mapping from door name to door ID
         self.doors_vanilla: list[tuple[str, str]] = []  # Vanilla connections between the doors
         self.anchor_data: dict[str, tuple[bool, int, int]] = {}  # Anchor data. name: (can_spawn, X, Y).
         self.rule_events: set[str] = set()  # Names of events that occur inside the rules, used to detect quests.
+        self.refill_events: set[str] = set()  # Names given to the refill events.
         self.pickups: set[str] = set()  # Names of pickups/locations
         self.quests: set[str] = set()  # Names of quests (pickup + state)
         self.events: set[str] = {  # Event/state names
@@ -408,6 +409,7 @@ class RuleExtractor:
         # Sort the sets for deterministic results
         events = sorted(self.events)
         quests = sorted(self.quests)
+        refill_events = sorted(self.refill_events)
 
         # Rules
         rules_txt = (
@@ -437,7 +439,7 @@ class RuleExtractor:
         for region, info in self.refills.items():
             ref_txt += f'    "{region}": {info},\n'
         ref_txt += "    }\n\nrefill_events: list[str] = [\n"
-        for refill_name in self.refill_events:
+        for refill_name in refill_events:
             ref_txt += f'    "{refill_name}",\n'
         ref_txt += "]\n"
 
@@ -783,11 +785,13 @@ class RuleExtractor:
                     self.base_anchor = "Menu"
                     self.target_name = match_req.group(1)
                     sec_text = full_text[match_req.end() :]
+                    self.events.add(self.target_name)
                 elif match_region:
                     self.base_anchor = "Menu"
                     self.target_name = f"danger_{match_region.group(1)}"
                     self.is_conn = True
                     sec_text = full_text[match_region.end() :]
+                    self.events.add(self.target_name)
                 elif match_anchor:
                     self.base_anchor = match_anchor.group(1)
                     if match_anchor_coord:
@@ -858,20 +862,20 @@ class RuleExtractor:
                     if refill_type == "Life":
                         if current[0] == 0:
                             self.refills.update({self.base_anchor: (refill_value, current[1], current[2])})
-                            self.refill_events.append(f"L.{self.base_anchor}")
+                            self.refill_events.add(f"L.{self.base_anchor}")
                         self.refill_type = "L."
                     elif refill_type == "Energy":
                         if current[1] == 0:
                             self.refills.update({self.base_anchor: (current[0], refill_value, current[2])})
-                            self.refill_events.append(f"E.{self.base_anchor}")
+                            self.refill_events.add(f"E.{self.base_anchor}")
                         self.refill_type = "E."
                     elif refill_type == "Checkpoint":
                         self.refills.update({self.base_anchor: (current[0], current[1], 1)})
-                        self.refill_events.append(f"C.{self.base_anchor}")
+                        self.refill_events.add(f"C.{self.base_anchor}")
                         self.refill_type = "C."
                     elif refill_type == "Full":
                         self.refills.update({self.base_anchor: (current[0], current[1], 2)})
-                        self.refill_events.append(f"F.{self.base_anchor}")
+                        self.refill_events.add(f"F.{self.base_anchor}")
                         self.refill_type = "F."
                     else:
                         raise ValueError(
