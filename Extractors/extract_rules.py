@@ -58,7 +58,7 @@ r_region = re.compile(r"region ([a-zA-Z.]*):")
 ### Second step of parsing
 r_entrance = re.compile(r"entrance:")
 r_path_type = re.compile(r"(state|refill|pickup|conn) ([a-zA-Z.0-9]*):")
-r_refill = re.compile(r"refill ([a-zA-Z.=0-9]*)")
+r_refill = re.compile(r"refill ([a-zA-Z.=0-9]*):?")
 
 ### Parse entrance data
 r_id = re.compile(r"id:(\d*)")
@@ -208,7 +208,7 @@ rule_function_post = """
     excluded_tags = o.excluded_glitches.value
     glitches = o.glitches.value
 
-    for rule in rule_data:
+    for rule in rules_data:
         if is_rule_needed(rule, max_diff, excluded_tags, glitches):
             add_rule(w.get_entrance(rule[0]), rule[3], "or")
 """
@@ -279,6 +279,7 @@ class RuleExtractor:
         self.pickups: set[str] = set()  # Names of pickups/locations
         self.quests: set[str] = set()  # Names of quests (pickup + state)
         self.events: set[str] = {  # Event/state names
+            "BreakCrystal",
             "Combat.Ranged",
             "Combat.Aerial",
             "Combat.Dangerous",
