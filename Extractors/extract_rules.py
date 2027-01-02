@@ -299,7 +299,7 @@ class RuleExtractor:
         self.current_rule: Rule = Rule()
 
         self.glitched = False  # Whether the current path involves glitches
-        self.difficulty = 0  # Difficulty of the path
+        self.difficulty = "moki"  # Difficulty of the path
         self.req = ""  # Full requirement
         self.refill_type = ""  # Refill type (L., E., C. or F. for Life,  Energy, Checkpoint, Full)
 
@@ -692,7 +692,7 @@ class RuleExtractor:
         if self.and_resource or used_or_res:
             temp_txt = (
                 f'has_enough_resources({self.and_resource}, {used_or_res}, "{self.base_anchor}", s, w, '
-                f"{bool(self.difficulty == 0)})"
+                f'{bool(self.difficulty == "moki")})'
             )
             if req_txt:
                 req_txt += " and " + temp_txt
