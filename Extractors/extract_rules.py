@@ -522,7 +522,8 @@ class RuleExtractor:
             # Handle the glitches
             if elem in other_glitches:  # Glitches that use a function
                 self.glitched = True
-                self.and_other.append(elem)
+                if other_glitches[elem] != "free":
+                    self.and_other.append(elem)
                 self.current_rule.tags.add(elem)
             elif elem in inf_glitches:  # Glitches that can be used infinitely and only use one skill
                 self.glitched = True
