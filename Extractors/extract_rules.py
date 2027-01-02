@@ -38,6 +38,8 @@ name_convert: dict[str, str] = {  # Translation of the item names
     "InnerRuinsTP": "Inner Ruins TP",
     "ShriekTP": "Shriek TP",
     "Ore": "Gorlek Ore",
+    # The logic for this event is inside seed_core and not written explicitely in paths.wotwl, so convert the name.
+    "Woods.MokiHut.CanOpen": "Glades.FamilyReunion.Key",
 }
 
 
